@@ -142,6 +142,17 @@ fn a_body_that_cannot_be_read_shows_its_wireframe() {
 }
 
 #[test]
+fn a_body_of_acis_is_counted_apart_and_shows_its_wireframe() {
+    let data = [b"ACIS BinaryFile".to_vec(), 600i32.to_le_bytes().to_vec(), vec![0; 100]].concat();
+    let design = design(1e6, smart(IDENTITY, [0.0; 3], 0.0, body_elements(&data, usize::MAX)));
+    let cell = cell(&design);
+    assert!(cell.brep && cell.bodies.is_empty() && cell.bodies_unread == 1);
+    let s = scene(&design);
+    assert_eq!(info(&s, "DGN skipped elements"), "Smart solid of ACIS (wireframe shown): 1");
+    assert!(triangles(&s) > 0);
+}
+
+#[test]
 fn other_data_of_type_38_is_not_a_body() {
     // The tag of parameter values, and data of an application (a number at +0x24).
     let values = [vec![0u8; 8], b" tsPMtsP".to_vec(), vec![0; 40]].concat();

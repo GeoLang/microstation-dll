@@ -540,15 +540,19 @@ impl Reader {
         let mut j = i + 1;
         while j < stop {
             if brep::starts(&all[j]) {
-                let body = if self.body_triangles < MAX_BODY_TRIANGLES { brep::body(&all[i], &all[j..stop], self.solids_extent) } else { None };
+                let body = if self.body_triangles < MAX_BODY_TRIANGLES {
+                    brep::body(&all[i], &all[j..stop], self.solids_extent)
+                } else {
+                    Err("Smart solid beyond the limit of triangles (wireframe shown)")
+                };
                 match body {
-                    Some(body) => {
+                    Ok(body) => {
                         self.body_triangles += body.triangles.len();
                         for _ in 0..body.missing { self.skipped.add("Smart solid face (wireframe shown)"); }
                         bodies.push(body);
                     }
-                    None => {
-                        self.skipped.add("Smart solid (wireframe shown)");
+                    Err(why) => {
+                        self.skipped.add(why);
                         unread += 1;
                     }
                 }

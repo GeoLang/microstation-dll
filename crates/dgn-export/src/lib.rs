@@ -119,7 +119,7 @@ pub fn draw(design: &Design) -> Drawing { draw_model(design, 0) }
 
 /// What is shown of a smart solid or surface.
 fn smart_solid(cell: &dgn_model::Cell) -> String {
-    if cell.bodies.is_empty() { return "wireframe shown (Parasolid B-rep not read)".into(); }
+    if cell.bodies.is_empty() { return "wireframe shown (B-rep not read)".into(); }
     let sum = |count: fn(&dgn_model::Body) -> usize| cell.bodies.iter().map(count).sum::<usize>();
     let (faces, approximate, missing) = (sum(|b| b.faces), sum(|b| b.approximate), sum(|b| b.missing));
     let mut out = format!("{faces} faces");

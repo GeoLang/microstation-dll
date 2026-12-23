@@ -1,9 +1,11 @@
-//! Smart solids and smart surfaces (SPEC_v0.4 §B.22 to §B.32): cells that hold a Parasolid body
+//! Smart solids and smart surfaces (SPEC_v0.4 §B.22 to §B.34): cells that hold a Parasolid body
 //! in elements of type 38, after the wireframe of the body.
 //!
 //! The body is XT neutral binary, cut in parts when it is long; the crate `vwx-xt` reads it and
 //! makes its triangles. This module puts the parts together and places the triangles in the
 //! design coordinates of the cell.
+//!
+//! Some bodies are of another modeller, ACIS (§B.34). Those are told apart, and not read yet.
 
 use dgn_model::{Body, Point};
 use glam::{DMat3, DVec3};
@@ -42,6 +44,13 @@ fn data(elements: &[RawElement]) -> Option<Vec<u8>> {
     (out.len() == first.u32(0x34) as usize).then_some(out)
 }
 
+/// The first bytes of a body of the modeller ACIS (§B.34).
+const ACIS: &[u8] = b"ACIS BinaryFile";
+
+/// Why a body is not read, as counted in the design.
+const UNREAD: &str = "Smart solid (wireframe shown)";
+const UNREAD_ACIS: &str = "Smart solid of ACIS (wireframe shown)";
+
 /// Where the body of `cell` lies (§B.27): `design point = origin + matrix · body point`. The cell
 /// has a matrix at +0xA0, row by row, and an origin at +0xE8; the scale is that of the model's
 /// solids `extent` (0: 2^32 UOR) times the one in the cell's linkage (0: none).
@@ -67,10 +76,15 @@ fn in_range(cell: &RawElement, points: &[Point]) -> bool {
 }
 
 /// The body of `cell` that starts in the first of `elements` (the components of the cell from
-/// there on), or `None` when it cannot be read or placed.
-pub fn body(cell: &RawElement, elements: &[RawElement], extent: f64) -> Option<Body> {
-    let data = data(elements)?;
-    let file = vwx_xt::parse(&data).ok()?;
+/// there on), or what to count when it cannot be read or placed.
+pub fn body(cell: &RawElement, elements: &[RawElement], extent: f64) -> Result<Body, &'static str> {
+    let data = data(elements).ok_or(UNREAD)?;
+    if data.starts_with(ACIS) { return Err(UNREAD_ACIS); }
+    parasolid(cell, &data, extent).ok_or(UNREAD)
+}
+
+fn parasolid(cell: &RawElement, data: &[u8], extent: f64) -> Option<Body> {
+    let file = vwx_xt::parse(data).ok()?;
     // A layout that does not fit derails the reading; one that fits ends with the data.
     if file.len != data.len() { return None; }
     let mesh = vwx_xt::tessellate(&file);

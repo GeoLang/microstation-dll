@@ -53,6 +53,7 @@ yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 | Cone / cylinder | n/a | ✓ (ISFF) | – | – | ✓ |
 | Mesh (105) | n/a | n/a | – | – | ✓ |
 | Smart solid / surface (Parasolid B-rep: its faces; the wireframe when a body cannot be read) | n/a | n/a | ✓ | ✓ | ✓ |
+| Smart solid of the modeller ACIS (counted, not read) | n/a | n/a | – | ~ wireframe | – |
 | Dimension (33) | ✗ | ✗ | ~ 2D linear | ~ 2D linear | – |
 | Raster in the design (87/88: formats 1, 2, 9) | ~ (ISFF) | ~ (ISFF) | ~ | ~ | ✓ |
 | Multi-line (36), tag (37), raster attachments | ✗ | ✗ | ✗ | ✗ | ✗ |
@@ -63,7 +64,9 @@ yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 
 Smart solids are read when their body is Parasolid XT neutral binary of schema 9008 or 12006; a
 body in another form, a damaged one, or one that does not lie on its wireframe shows the wireframe
-and is counted. Files of revisions 9 and 102 are read like V8i.
+and is counted. Some V8i files hold bodies of ACIS (binary, version 600) instead: their layout is
+known (SPEC_v0.4 §B.34 and on) but has no reader yet, so they show the wireframe too. Files of
+revisions 9 and 102 are read like V8i.
 
 MicroStation 2023 to 2025 files have not been seen without OpenRoads; OpenRoads Designer 2024
 writes revision 202 like CONNECT. An unknown, higher revision is read the same way and reported.
