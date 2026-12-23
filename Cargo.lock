@@ -290,7 +290,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "vwx-xt"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=950d3b18f5f064353525d0290f03761fc8ddce86#950d3b18f5f064353525d0290f03761fc8ddce86"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "earcutr",
  "spade",
