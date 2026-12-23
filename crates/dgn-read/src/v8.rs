@@ -5,13 +5,13 @@
 use std::collections::BTreeMap;
 
 use dgn_model::{
-    kind_label, BSplineCurve, BSplineSurface, Cell, Cone, Design, Dimension, Element, Format, Geometry, Level, Mesh, Model, Point, Reference,
+    kind_label, Body, BSplineCurve, BSplineSurface, Cell, Cone, Design, Dimension, Element, Format, Geometry, Level, Mesh, Model, Point, Reference,
     SharedCell, SharedCellDefinition, Surface, Symbology, Text, Units,
 };
 use glam::{DMat3, DVec3};
 
 use crate::cfb::{CompoundFile, STORAGE, STREAM};
-use crate::{inflate, knot_vector, latin1, le16, le32, le64, lef64, point, quaternion, raster, v7::color_table, Result, Skipped, MAX_DEPTH, MAX_ELEMENTS};
+use crate::{brep, inflate, knot_vector, latin1, le16, le32, le64, lef64, point, quaternion, raster, v7::color_table, Result, Skipped, MAX_DEPTH, MAX_ELEMENTS};
 
 /// The largest decompressed element stream (less in the browser's 32-bit memory).
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +20,9 @@ const MAX_UNPACKED: usize = 1 << 30;
 const MAX_UNPACKED: usize = 256 << 20;
 /// The largest decompressed model header (`Dgn~Mh`, about 4.4 KB).
 const MAX_MODEL_HEADER: usize = 64 << 10;
+/// Triangles made of the bodies of one file at most (less in the browser); the rest shows its
+/// wireframe.
+const MAX_BODY_TRIANGLES: usize = if cfg!(target_arch = "wasm32") { 2_000_000 } else { 8_000_000 };
 /// The marker of the line strings of §B.11 at +0x70.
 const LINE_STRING_MARKER: [u8; 16] = [0xF0, 0x06, 0x91, 0x7C, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x06, 0x91, 0x7C, 0xFF, 0xFF, 0xFF, 0xFF];
 /// ID of a string linkage (§B.7).
@@ -59,8 +62,8 @@ impl<'a> RawElement<'a> {
     pub fn level(&self) -> u32 { self.u32(0x0C) }
     pub fn id(&self) -> u64 { self.u64(0x10) }
     /// Elements with display geometry. Not: tables (flag 0x0400; types 5, 9, 66, 95 to 99), knots and
-    /// weights (26, 28), Parasolid data (38) and XAttribute carriers (106) of §B.18, reference
-    /// attachments (100).
+    /// weights (26, 28), Parasolid and application data (38) and XAttribute carriers (106) of
+    /// §B.18, reference attachments (100).
     pub fn graphic(&self) -> bool {
         self.flags() & 0x0400 == 0 && !matches!(self.kind(), 0 | 1 | 5 | 8 | 9 | 10 | 26 | 28 | 38 | 66 | 95..=100 | 106) && self.len() >= 0x68
     }
@@ -318,11 +321,13 @@ struct ModelHeader {
     description: Option<String>,
     three_d: bool,
     sheet: bool,
+    /// The solids extent (§B.27): the size in UOR of the box the bodies of the model live in.
+    solids_extent: f64,
 }
 
 /// The model header (§B.5, §B.15): zlib data of 4096 bytes, a 4-byte prefix and an element of
-/// type 66 with the units, the global origin, the 3D bit (+0x44) and the name, description and
-/// unit names as string linkages 1, 2, 19 and 20.
+/// type 66 with the units, the global origin, the 3D bit (+0x44), the solids extent (+0xF8) and
+/// the name, description and unit names as string linkages 1, 2, 19 and 20.
 fn model_header(packed: Option<&[u8]>) -> Option<ModelHeader> {
     let mut unpacked = Vec::new();
     inflate(packed?, &mut unpacked, MAX_MODEL_HEADER).ok()?;
@@ -354,6 +359,7 @@ fn model_header(packed: Option<&[u8]>) -> Option<ModelHeader> {
         description: e.string(2),
         three_d: e.u32(0x44) & 1 != 0,
         sheet: e.u16(0x22) == 1,
+        solids_extent: e.f64(0xF8),
     })
 }
 
@@ -435,7 +441,10 @@ pub fn read(data: &[u8]) -> Result<Design> {
         exact.entry(name.clone()).or_insert(k);
         folded.entry(name.to_ascii_lowercase()).or_insert(k);
     }
-    let mut reader = Reader { exact, folded, skipped };
+    // Shared cell definitions have no header of their own: that of the default model (§B.27).
+    let extent_of = |header: &Option<ModelHeader>| header.as_ref().map_or(0.0, |h| h.solids_extent);
+    let solids_extent = extent_of(&streams.models.first().and_then(|m| model_header(m.header.as_deref())));
+    let mut reader = Reader { exact, folded, skipped, solids_extent, body_triangles: 0 };
     let shared_cells = found.iter().map(|(name, first, stop)| {
         let mut children = Vec::new();
         let mut j = first + 1;
@@ -460,6 +469,7 @@ pub fn read(data: &[u8]) -> Result<Design> {
             }
         }
         let header = model_header(m.header.as_deref());
+        reader.solids_extent = extent_of(&header);
         let mut elements = Vec::new();
         let mut i = 0;
         while i < graphics.len() {
@@ -497,6 +507,10 @@ struct Reader {
     exact: BTreeMap<String, usize>,
     folded: BTreeMap<String, usize>,
     skipped: Skipped,
+    /// The solids extent of the model being read (§B.27).
+    solids_extent: f64,
+    /// Triangles made of bodies so far.
+    body_triangles: usize,
 }
 
 impl Reader {
@@ -516,6 +530,31 @@ impl Reader {
             fill: e.fill_color(),
             geometry,
         }
+    }
+
+    /// The bodies among the components of cell `i` itself (not of cells in it), and the number of
+    /// those that could not be read. What the wireframe has to show is counted.
+    fn bodies(&mut self, all: &[RawElement], i: usize, stop: usize, depth: usize) -> (Vec<Body>, usize) {
+        let (mut bodies, mut unread) = (Vec::new(), 0);
+        let mut j = i + 1;
+        while j < stop {
+            if brep::starts(&all[j]) {
+                let body = if self.body_triangles < MAX_BODY_TRIANGLES { brep::body(&all[i], &all[j..stop], self.solids_extent) } else { None };
+                match body {
+                    Some(body) => {
+                        self.body_triangles += body.triangles.len();
+                        for _ in 0..body.missing { self.skipped.add("Smart solid face (wireframe shown)"); }
+                        bodies.push(body);
+                    }
+                    None => {
+                        self.skipped.add("Smart solid (wireframe shown)");
+                        unread += 1;
+                    }
+                }
+            }
+            j = span(all, j, stop, depth + 1);
+        }
+        (bodies, unread)
     }
 
     /// Reads element `i` (and its components, which end at most at `end`); unsupported and
@@ -539,13 +578,12 @@ impl Reader {
         };
         let geometry = match e.kind() {
             // Cells keep their components in world coordinates; text nodes hold text elements.
-            // A smart solid or surface (§B.18) is a cell whose last component is Parasolid data
-            // (type 38, not graphic): its other components are the wireframe.
-            // The Parasolid data is counted as a B-rep that is not read.
+            // A smart solid or surface (§B.18, §B.22) is a cell whose last components are a
+            // Parasolid body (type 38, not graphic): the others are its wireframe.
             2 => {
-                let breps = all[i + 1..stop].iter().filter(|c| c.kind() == 38).count();
-                for _ in 0..breps { self.skipped.add("B-rep (not supported, wireframe shown)"); }
-                Geometry::Cell(Cell { name: e.name(), origin: None, transform: None, brep: breps > 0, children: children(self) })
+                let (bodies, bodies_unread) = self.bodies(all, i, stop, depth);
+                let brep = !bodies.is_empty() || bodies_unread > 0;
+                Geometry::Cell(Cell { name: e.name(), origin: None, transform: None, brep, bodies, bodies_unread, children: children(self) })
             }
             7 => Geometry::TextNode {
                 number: if e.len() >= 0x70 { e.u32(0x6C) } else { 0 }, origin: None, line_spacing: None, children: children(self),

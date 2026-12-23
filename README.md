@@ -14,14 +14,15 @@ MicroStation, for [Open 3D Viewer Studio](https://github.com/OpenAEC-Foundation/
 - Output: a neutral model (`dgn-model`): models, levels with symbology, colour table, units and
   global origin, elements with their display header (level, colour, weight, style, class,
   fill) and geometry, cells, shared cells with their definitions, text, dimensions, curves,
-  B-splines, surfaces, solids, meshes and reference attachments. From that model `dgn-export`
-  makes line work and faces in world metres, a triangle scene for viewers, and JSON.
+  B-splines, surfaces, solids, smart solids (their faces as triangles), meshes and reference
+  attachments. From that model `dgn-export` makes line work and faces in world metres, a
+  triangle scene for viewers, and JSON.
 - No writing of DGN files.
 
 | Crate | What it is |
 |---|---|
 | `dgn-model` | The neutral model; serde (JSON) round trip. No dependencies beyond serde. |
-| `dgn-read` | Compound file ([MS-CFB]), zlib, V7 and V8 element parsing into the model. Feature `synth`: writers of synthetic DGN files for tests. |
+| `dgn-read` | Compound file ([MS-CFB]), zlib, V7 and V8 element parsing into the model. The Parasolid bodies of smart solids are read by `vwx-xt` of [vwx-dll](https://github.com/OpenAEC-Foundation/vwx-dll). Feature `synth`: writers of synthetic DGN files for tests. |
 | `dgn-export` | `draw` / `draw_model`: polylines and faces in metres per element; `Drawing::scene`: one mesh per level (lines as ribbons) for viewers; `json`. |
 | `dgn-ffi` | The C ABI: `dgn.dll` / `libdgn.so` / `libdgn.dylib`, header [`include/dgn.h`](include/dgn.h). |
 | `dgn-cli` | The `dgn` tool: `info`, `json`, `drawing`, `scene`, `obj`, `dump`, `tree`. |
@@ -31,8 +32,8 @@ MicroStation, for [Open 3D Viewer Studio](https://github.com/OpenAEC-Foundation/
 
 ## Version support
 
-From the clean-room specification, `SPEC_v0.3.md` §C (sample files measured by the analysis
-team; this repository contains none). ✓ read and tested, ~ partly, – no sample of that version
+From the clean-room specification, `SPEC_v0.3.md` §C and `SPEC_v0.4` (smart
+solids); sample files measured by the analysis team, this repository contains none. ✓ read and tested, ~ partly, – no sample of that version
 yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 
 | | V7 2D | V7 3D | V8 2004 (rev 5) | V8i (rev 103/104) | CONNECT and 2023+ (rev 202) |
@@ -51,7 +52,7 @@ yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 | Surface / solid of revolution | n/a | ~ outlines | – | – | ~ outlines |
 | Cone / cylinder | n/a | ✓ (ISFF) | – | – | ✓ |
 | Mesh (105) | n/a | n/a | – | – | ✓ |
-| Smart solid / surface (Parasolid B-rep: counted, not read) | n/a | n/a | – | ~ wireframe | ~ wireframe |
+| Smart solid / surface (Parasolid B-rep: its faces; the wireframe when a body cannot be read) | n/a | n/a | ✓ | ✓ | ✓ |
 | Dimension (33) | ✗ | ✗ | ~ 2D linear | ~ 2D linear | – |
 | Raster in the design (87/88: formats 1, 2, 9) | ~ (ISFF) | ~ (ISFF) | ~ | ~ | ✓ |
 | Multi-line (36), tag (37), raster attachments | ✗ | ✗ | ✗ | ✗ | ✗ |
@@ -59,6 +60,10 @@ yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 | Attachments of other models of the same file (drawn in place) | n/a | n/a | ~ | ~ | ✓ |
 | Reference attachments of other files (as data; the file is not loaded) | ✓ (ISFF) | ✓ (ISFF) | – | ~ | – |
 | Format revision, writing application | n/a | n/a | ✓ | ✓ | ✓ |
+
+Smart solids are read when their body is Parasolid XT neutral binary of schema 9008 or 12006; a
+body in another form, a damaged one, or one that does not lie on its wireframe shows the wireframe
+and is counted. Files of revisions 9 and 102 are read like V8i.
 
 MicroStation 2023 to 2025 files have not been seen without OpenRoads; OpenRoads Designer 2024
 writes revision 202 like CONNECT. An unknown, higher revision is read the same way and reported.
@@ -144,6 +149,7 @@ picks `DwgReader` or `DxfReader` by extension into a `codec::Document`, and its 
      `Dimension` carries its points, feet and measured distances);
    - `Text` → text at `origin` with the height of the box and the rotation of `x_axis`;
      `TextNode` → one text per line or an MText;
+   - `Cell` with `brep` (a smart solid) → a mesh of its `bodies`; its children are the wireframe;
    - `Cell` → a group, or an anonymous block inserted at the origin (its components are already
      in design coordinates); `SharedCell` → an `Insert` of a block made once per
      `design.shared_cells[definition]` (block entities in definition coordinates; the instance's
@@ -165,7 +171,8 @@ following Directive 2009/24/EC art. 5(3) and 6 and CJEU C-406/10 SAS/WPL):
   comparison with plots and exports) and writes the specification (`SPEC_v*.md`).
 - The **implementation team** (this repository) writes code only from that specification, from
   Intergraph's public "Intergraph Standard File Formats (Element Structure)" (ISFF, V7) and from
-  Microsoft's public [MS-CFB] and [MS-OLEPS]. Questions go to the analysis team in writing.
+  Microsoft's public [MS-CFB] and [MS-OLEPS]. Parasolid XT data is read by our own `vwx-xt`, made
+  from Siemens' public JT file format reference. Questions go to the analysis team in writing.
 - Never: disassembling, decompiling or debugging Bentley, ODA or other DGN software; reading the
   source or internal documentation of other DGN readers (GDAL/OGR DGN and DGNv8, dgnlib,
   ODA/Teigha, v8file.net, libdgnv8 and others); Bentley's licensed "V8 DGN File Format

@@ -103,6 +103,8 @@ pub fn compound(streams: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+pub mod xt;
+
 /// V7 design files from the ISFF element layouts (words, longs high word first, VAX D-float).
 pub mod v7 {
     /// A 32-bit integer as two words, high word first.
@@ -223,6 +225,17 @@ pub mod v8 {
 
     /// [`model_header_stream`] of a sheet model (+0x22 = 1) when `sheet`.
     pub fn model_header_stream_with(uor: f64, numerator: f64, denominator: f64, origin: [f64; 3], name: Option<&str>, three_d: bool, sheet: bool) -> Vec<u8> {
+        header_stream(uor, numerator, denominator, origin, name, three_d, sheet, 0.0)
+    }
+
+    /// [`model_header_stream`] of a 3D model without a name in metres, with the solids extent
+    /// (§B.27) in UOR.
+    pub fn model_header_stream_of_solids(uor: f64, extent: f64) -> Vec<u8> {
+        header_stream(uor, 1.0, 1.0, [0.0; 3], None, true, false, extent)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn header_stream(uor: f64, numerator: f64, denominator: f64, origin: [f64; 3], name: Option<&str>, three_d: bool, sheet: bool, extent: f64) -> Vec<u8> {
         let mut e = vec![0u8; 0x100];
         e[0x22..0x24].copy_from_slice(&u16::from(sheet).to_le_bytes());
         e[..2].copy_from_slice(&66u16.to_le_bytes());
@@ -232,7 +245,7 @@ pub mod v8 {
         e[0x44..0x48].copy_from_slice(&u32::from(three_d).to_le_bytes());
         let fields = [
             (0x50, 1.0), (0x58, 1.0), (0x60, 1000.0), (0x68, 1.0), (0x70, origin[0]), (0x78, origin[1]), (0x80, origin[2]),
-            (0xE0, uor), (0xE8, numerator), (0xF0, denominator),
+            (0xE0, uor), (0xE8, numerator), (0xF0, denominator), (0xF8, extent),
         ];
         for (at, value) in fields { e[at..at + 8].copy_from_slice(&f64::to_le_bytes(value)); }
         let mut strings = vec![(19, "m"), (20, "mm")];
@@ -419,6 +432,34 @@ pub mod v8 {
         data.extend(doubles(&matrix));
         data.extend(doubles(&origin));
         data
+    }
+
+    /// The cell of a smart solid (§B.24) with `components` elements after it: matrix, origin and
+    /// the linkage with the extra scale (0: none).
+    pub fn smart_solid_cell(level: u32, components: u32, matrix: [f64; 9], origin: [f64; 3], scale: f64) -> Vec<u8> {
+        let mut data = shared_data(matrix, origin);
+        data[..4].copy_from_slice(&components.to_le_bytes());
+        let mut e = element(2, 0x3000, level, shown(D3, 0), &data, &[]);
+        e.extend([0x07, 0x10, 0x2E, 0x52, 4, 0, 0, 0]);
+        e.extend(scale.to_le_bytes());
+        with_strings(e, &[(1, "Smart Solid")])
+    }
+
+    /// The elements of a Parasolid body (§B.23): `data` in parts of at most `size` bytes.
+    pub fn body_elements(data: &[u8], size: usize) -> Vec<Vec<u8>> {
+        let parts: Vec<&[u8]> = data.chunks(size.min(data.len())).collect();
+        parts.iter().enumerate().map(|(k, part)| {
+            let mut content = Vec::new();
+            if k == 0 {
+                for value in [parts.len() as u32 - 1, 0] { content.extend(value.to_le_bytes()); }
+                content.extend(b"rtSdpeRB");
+                for value in [0x0102_0304, data.len() as u32, part.len() as u32] { content.extend(value.to_le_bytes()); }
+            } else {
+                for value in [part.len() as u32, k as u32] { content.extend(value.to_le_bytes()); }
+            }
+            content.extend_from_slice(part);
+            element(38, 0x4000, 0, None, &content, &[])
+        }).collect()
     }
 
     /// A 2D dimension (B.10) on `level`: `points` (x, y), the height `h` of the first point, the

@@ -11,6 +11,8 @@ rust-version.workspace = true
 dgn-model.workspace = true
 flate2.workspace = true
 glam.workspace = true
+# Parasolid XT bodies (smart solids) to triangles
+vwx-xt.workspace = true
 
 [features]
 # Writers of synthetic V7 and V8 design files built from the specification, for tests (here and

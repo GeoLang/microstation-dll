@@ -363,6 +363,8 @@ impl Reader<'_> {
                     origin: placed.then(|| point(h.point(&e, origin))),
                     transform: placed.then(|| (0..values).map(|k| f64::from(e.long(trans + 2 * k)) * 10_000.0 / UNIT).collect()),
                     brep: false,
+                    bodies: Vec::new(),
+                    bodies_unread: 0,
                     children: self.children(all, i, depth),
                 })
             }

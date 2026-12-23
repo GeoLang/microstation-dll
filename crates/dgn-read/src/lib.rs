@@ -6,11 +6,11 @@
 //!   quaternion layout, measured on sample files).
 //! - **V8** (V8, V8i, CONNECT and later): an OLE2 compound file holding zlib-compressed element
 //!   streams, written only from the clean-room specification (`SPEC_v0.1.md` §B) and Microsoft's
-//!   public [MS-CFB] description of the compound file.
+//!   public [MS-CFB] description of the compound file. The Parasolid bodies of smart solids are
+//!   read by the crate `vwx-xt`.
 //!
 //! What the specification does not describe yet (V8 dimensions other than 2D linear ones,
-//! multi-lines, tags, raster, meshes, Parasolid solids, further models) is skipped and counted in
-//! [`dgn_model::Design::skipped`].
+//! multi-lines, tags) is skipped and counted in [`dgn_model::Design::skipped`].
 //!
 //! ```no_run
 //! let design = dgn_read::read_file("drawing.dgn").unwrap();
@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use dgn_model::Design;
 use glam::{DMat3, DQuat};
 
+mod brep;
 pub mod cfb;
 pub mod v7;
 pub mod v8;

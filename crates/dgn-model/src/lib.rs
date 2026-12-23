@@ -230,10 +230,30 @@ pub struct Cell {
     /// in ISFF order, the low bit of each long = 4.6566e-6). Informational: the components are
     /// already placed.
     pub transform: Option<Vec<f64>>,
-    /// A smart solid or surface (V8): the cell holds the exact Parasolid B-rep, which is not
-    /// read; its components are the wireframe.
+    /// A smart solid or surface (V8): the cell holds exact Parasolid bodies, and its components
+    /// are their wireframe.
     pub brep: bool,
+    /// The bodies that were read, as triangles.
+    #[serde(default)]
+    pub bodies: Vec<Body>,
+    /// Bodies that could not be read: only the wireframe shows them.
+    #[serde(default)]
+    pub bodies_unread: usize,
     pub children: Vec<Element>,
+}
+
+/// A solid or sheet body of a smart solid or surface, triangulated.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Body {
+    pub vertices: Vec<Point>,
+    /// Indices in `vertices`, counter-clockwise seen from outside.
+    pub triangles: Vec<[u32; 3]>,
+    /// The faces of the body.
+    pub faces: usize,
+    /// Faces whose surface is not evaluated: filled flat between their edges.
+    pub approximate: usize,
+    /// Faces that gave no triangles.
+    pub missing: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -477,7 +497,7 @@ pub fn kind_name(kind: u16) -> &'static str {
         18 => "Surface", 19 => "Solid", 21 => "B-spline poles", 22 => "Point string", 23 => "Cone",
         24 => "B-spline surface", 25 => "B-spline boundary", 26 => "B-spline knots", 27 => "B-spline curve",
         28 => "B-spline weights", 33 => "Dimension", 34 => "Shared cell definition", 35 => "Shared cell",
-        36 => "Multi-line", 37 => "Tag", 38 => "Parasolid data", 87 => "Raster", 88 => "Raster data",
+        36 => "Multi-line", 37 => "Tag", 38 => "Body or application data", 87 => "Raster", 88 => "Raster data",
         100 => "Reference attachment", 105 => "Mesh",
         _ => "Unknown element",
     }

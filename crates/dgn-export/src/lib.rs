@@ -117,6 +117,18 @@ pub struct Scene {
 /// Draws the default model of a design.
 pub fn draw(design: &Design) -> Drawing { draw_model(design, 0) }
 
+/// What is shown of a smart solid or surface.
+fn smart_solid(cell: &dgn_model::Cell) -> String {
+    if cell.bodies.is_empty() { return "wireframe shown (Parasolid B-rep not read)".into(); }
+    let sum = |count: fn(&dgn_model::Body) -> usize| cell.bodies.iter().map(count).sum::<usize>();
+    let (faces, approximate, missing) = (sum(|b| b.faces), sum(|b| b.approximate), sum(|b| b.missing));
+    let mut out = format!("{faces} faces");
+    if approximate > 0 { out += &format!(", {approximate} of them approximate"); }
+    if missing > 0 { out += &format!(", {missing} of them not drawn (wireframe shown)"); }
+    if cell.bodies_unread > 0 { out += &format!(", {} bodies not read (wireframe shown)", cell.bodies_unread); }
+    out
+}
+
 /// The name of a model for lists: its name, or `#id`.
 fn model_label(model: &Model) -> String {
     let name = model.name.clone().unwrap_or_else(|| format!("#{}", model.id));
@@ -418,7 +430,9 @@ impl Drawer<'_> {
                 if !by_level.is_empty() { props["By level"] = by_level.join(", ").into(); }
                 if let Some(fill) = e.fill { props["Fill colour index"] = self.design.resolve_color(fill, level).into(); }
                 if let Some(name) = cell_name { props["Cell"] = name.into(); }
-                if matches!(&e.geometry, Geometry::Cell(c) if c.brep) { props["Smart solid"] = "wireframe shown (Parasolid B-rep not read)".into(); }
+                if let Geometry::Cell(c) = &e.geometry {
+                    if c.brep { props["Smart solid"] = smart_solid(c).into(); }
+                }
                 props
             }
         };
@@ -473,7 +487,10 @@ impl Drawer<'_> {
                 // The fill of a filled cell fills its closed components.
                 let saved = self.cell_fill;
                 self.cell_fill = e.fill.or(saved);
-                for c in &cell.children { self.draw(c, id, depth + 1, texts); }
+                for body in &cell.bodies { self.body(e, body, id); }
+                // The wireframe of a smart solid shows what its faces do not.
+                let whole = !cell.bodies.is_empty() && cell.bodies_unread == 0 && cell.bodies.iter().all(|b| b.missing == 0);
+                for c in cell.children.iter().filter(|c| !whole || curve_points(&c.geometry).is_none()) { self.draw(c, id, depth + 1, texts); }
                 self.cell_fill = saved;
             }
             Geometry::TextNode { children, .. } | Geometry::Complex { closed: false, children } => {
@@ -536,6 +553,13 @@ impl Drawer<'_> {
             Geometry::SharedCell(s) => self.shared_cell(e, s, id, depth, texts),
             Geometry::Raster(r) => self.raster(e, r, id),
         }
+    }
+
+    /// The faces of a body of a smart solid or surface.
+    fn body(&mut self, e: &Element, body: &dgn_model::Body, id: u64) {
+        let corner = |i: u32| body.vertices.get(i as usize).map(|&p| v(p));
+        let triangles = body.triangles.iter().filter_map(|t| Some([corner(t[0])?, corner(t[1])?, corner(t[2])?])).collect();
+        self.push(e, id, DShape::Faces(triangles));
     }
 
     /// The models of this file attached to `model` by reference (§B.20): their elements placed by

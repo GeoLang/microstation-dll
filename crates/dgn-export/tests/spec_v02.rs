@@ -116,22 +116,20 @@ fn v8_meshes_are_indexed_faces() {
 }
 
 #[test]
-fn v8_smart_solids_draw_their_wireframe() {
+fn v8_smart_solids_that_cannot_be_read_draw_their_wireframe() {
     let mut f = File::new(1000.0, 1.0, 1.0, [0.0; 3]);
-    // A cell of an edge and Parasolid data (type 38, no display header: not drawn, not skipped).
+    // A cell of an edge and a body (type 38, §B.23) with text that is not Parasolid XT data.
     f.graphic(element(2, 0x3000, 5, shown(D3, 0), &[2, 0, 0, 0, 0, 0, 0, 0], &[]));
     f.graphic(element(3, 0x5000, 5, shown(D3, 0), &doubles(&[0.0, 0.0, 0.0, 1000.0, 0.0, 0.0]), &[]));
-    let mut parasolid = vec![0u8; 0x18];
-    parasolid.extend(b"PS**TRANSMIT FILE created by modeller version 3100");
-    f.graphic(element(38, 0x4000, 0, None, &parasolid, &[]));
+    f.graphic(body_elements(b"PS**TRANSMIT FILE created by modeller version 3100", 100).remove(0));
     // An XAttribute carrier (type 106): not graphic.
     f.graphic(element(106, 0x1000, 5, shown(D3, 0), &[0; 8], &[]));
     let design = dgn_read::read(&f.bytes()).unwrap();
     let Geometry::Cell(cell) = &design.models[0].elements[0].geometry else { panic!() };
-    assert!(cell.brep && cell.children.len() == 1);
+    assert!(cell.brep && cell.bodies_unread == 1 && cell.children.len() == 1);
     let s = scene(&design);
     assert_eq!(info(&s, "DGN elements"), "Cell: 1");
-    assert_eq!(info(&s, "DGN skipped elements"), "B-rep (not supported, wireframe shown): 1");
+    assert_eq!(info(&s, "DGN skipped elements"), "Smart solid (wireframe shown): 1");
     assert!(s.layers[0].props[0].1.contains("\"Smart solid\""), "{}", s.layers[0].props[0].1);
 }
 
