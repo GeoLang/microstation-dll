@@ -1,5 +1,5 @@
-//! Coverage added with `SPEC_v0.4`: the Parasolid bodies of smart solids and surfaces.
-//! Files are written in the test.
+//! Coverage added with `SPEC_v0.4`: the Parasolid bodies of smart solids and surfaces, and shared
+//! cell definitions with the flag of a table. Files are written in the test.
 
 use dgn_export::Scene;
 use dgn_model::{Body, Cell, Design, Geometry, Point};
@@ -166,4 +166,29 @@ fn a_cell_around_smart_solids_is_a_plain_cell() {
     assert!(!around.brep && around.bodies.is_empty() && around.children.len() == 2);
     let bodies: usize = around.children.iter().map(|c| if let Geometry::Cell(c) = &c.geometry { c.bodies.len() } else { 0 }).sum();
     assert_eq!((bodies, triangles(&scene(&design))), (2, 24));
+}
+
+#[test]
+fn shared_cell_definitions_with_the_flag_of_a_table_have_their_components() {
+    let mut f = file(1e6);
+    // The definition (flags 0x3400, as in files) with a smart solid, placed at (10, 0, 0) m.
+    f.table(element(34, 0x3400, 0, shown(D3, 0), &shared_data(IDENTITY, [0.0; 3]), &[(1, "BLOCK")]));
+    for mut e in smart(IDENTITY, [0.0; 3], 0.0, body_elements(&cuboid(Schema::S9008, [1.0, 2.0, 3.0]), 300)) {
+        e[3] |= 0x40;
+        f.table(e);
+    }
+    // A definition without anything the reader knows.
+    f.table(element(34, 0x3400, 0, shown(D3, 0), &shared_data(IDENTITY, [0.0; 3]), &[(1, "OTHER")]));
+    for (name, x) in [("BLOCK", 10_000.0), ("OTHER", 0.0)] {
+        f.graphic(element(35, 0x1000, 5, shown(D3, 0), &shared_data(IDENTITY, [x, 0.0, 0.0]), &[(1, name)]));
+    }
+    let design = dgn_read::read(&f.bytes()).unwrap();
+    assert_eq!(design.shared_cells.iter().map(|d| d.children.len()).collect::<Vec<_>>(), [1, 0]);
+    let s = scene(&design);
+    assert_eq!(triangles(&s), 12);
+    assert_eq!(info(&s, "DGN skipped elements"), "Shared cell with an empty definition: 1");
+    let p = s.world_origin;
+    let xs: Vec<f64> = s.layers[0].positions.chunks_exact(3).map(|v| f64::from(v[0]) + p[0]).collect();
+    let (low, high) = xs.iter().fold((f64::MAX, f64::MIN), |(l, h), &x| (l.min(x), h.max(x)));
+    assert!((low - 10.0).abs() < 1e-6 && (high - 11.0).abs() < 1e-6, "{low} {high}");
 }

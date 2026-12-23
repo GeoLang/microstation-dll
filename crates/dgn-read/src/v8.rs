@@ -49,9 +49,10 @@ impl<'a> RawElement<'a> {
     /// A component of a complex element.
     pub fn component(&self) -> bool { self.flags() & 0x4000 != 0 }
     /// A header with components: flagged, or of a type that always has them.
-    /// Non-graphic tables (flag 0x0400) are never complex (§B.3, v0.3).
+    /// Non-graphic tables (flag 0x0400) are never complex (§B.3, v0.3), but shared cell definitions
+    /// (34), which have that flag in files, are (§B.33).
     pub fn complex(&self) -> bool {
-        self.flags() & 0x0400 == 0 && (self.flags() & 0x2000 != 0 || matches!(self.kind(), 2 | 7 | 12 | 14 | 18 | 19 | 24 | 27 | 34 | 87 | 105))
+        self.kind() == 34 || (self.flags() & 0x0400 == 0 && (self.flags() & 0x2000 != 0 || matches!(self.kind(), 2 | 7 | 12 | 14 | 18 | 19 | 24 | 27 | 87 | 105)))
     }
     /// The number of following elements a graphic complex header owns (at +0x68): its whole
     /// subtree, the components of nested headers included (§B.3, v0.3).

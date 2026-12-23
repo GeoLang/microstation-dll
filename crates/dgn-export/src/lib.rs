@@ -657,6 +657,7 @@ impl Drawer<'_> {
             return;
         };
         if self.active.contains(&definition) { self.out.skip("Shared cell that contains itself"); return; }
+        if design.shared_cells[definition].children.is_empty() { self.out.skip("Shared cell with an empty definition"); return; }
         let matrix = DMat3::from_cols_array(&[s.matrix[0], s.matrix[1], s.matrix[2]].concat().try_into().unwrap()).transpose();
         let saved = (self.placement, self.instance_level);
         let (outer, offset) = self.placement;
