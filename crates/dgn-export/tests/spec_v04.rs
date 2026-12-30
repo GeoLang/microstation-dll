@@ -99,6 +99,68 @@ fn a_smart_solid_shows_its_faces_and_not_its_wireframe() {
     assert!(s.layers[0].props[0].1.contains("\"Smart solid\":\"6 faces\""), "{}", s.layers[0].props[0].1);
 }
 
+fn feature_solid(body_id: u64, components: Vec<Vec<u8>>, control: Vec<Vec<u8>>) -> Design {
+    let mut cell = smart_solid_cell(5, components.len() as u32, IDENTITY, [0.0; 3], 0.0);
+    cell.extend([0x0B, 0x10, 0xD0, 0x56, 0x10, 0x27, 3, 0, 0, 2, 1, 0]);
+    cell.extend(body_id.to_le_bytes());
+    cell.extend([0; 4]);
+    let mut f = file(1e6);
+    f.graphic(with_strings(cell, &[]));
+    for e in components { f.graphic(e); }
+    for e in control { f.control(e); }
+    dgn_read::read(&f.bytes()).unwrap()
+}
+
+fn control_body(id: u64, size: usize) -> Vec<Vec<u8>> {
+    let mut body = body_elements(&cuboid(Schema::S12006, [2.0, 3.0, 4.0]), size);
+    body[0][0] = 39;
+    body[0][0x10..0x18].copy_from_slice(&id.to_le_bytes());
+    body
+}
+
+fn modelling_steps() -> Vec<Vec<u8>> {
+    let mut steps: Vec<Vec<u8>> = (1..=70).rev().map(|below| {
+        let mut step = element(2, 0x7000, 5, shown(D3, 0), &shared_data(IDENTITY, [0.0; 3]), &[]);
+        step[0x68..0x6C].copy_from_slice(&(below as u32).to_le_bytes());
+        step
+    }).collect();
+    steps.push(element(3, 0x5000, 5, shown(D3, 0), &doubles(&[0.0, 0.0, 0.0, 1000.0, 0.0, 0.0]), &[]));
+    steps
+}
+
+#[test]
+fn a_feature_solid_shows_its_linked_body_and_not_its_modelling_steps() {
+    for size in [usize::MAX, 500] {
+        let control = [control_body(76, usize::MAX), control_body(77, size)].concat();
+        let design = feature_solid(77, modelling_steps(), control);
+        let cell = cell(&design);
+        assert!(cell.brep && cell.bodies_unread == 0 && cell.children.is_empty(), "{size}");
+        assert!((volume(&cell.bodies[0]) / 24e9 - 1.0).abs() < 1e-9, "{size}");
+        let s = scene(&design);
+        assert_eq!((triangles(&s), info(&s, "DGN skipped elements")), (12, "0"), "{size}");
+    }
+}
+
+#[test]
+fn a_feature_solid_whose_linked_body_is_incomplete_shows_its_wireframe() {
+    let mut control = control_body(77, 500);
+    control.pop();
+    let line = element(3, 0x5000, 5, shown(D3, 0), &doubles(&[0.0, 0.0, 0.0, 1000.0, 0.0, 0.0]), &[]);
+    let design = feature_solid(77, vec![line], control);
+    let cell = cell(&design);
+    assert!(cell.brep && cell.bodies.is_empty() && cell.bodies_unread == 1 && cell.children.len() == 1);
+    assert_eq!(info(&scene(&design), "DGN skipped elements"), "Smart solid (wireframe shown): 1");
+}
+
+#[test]
+fn extended_elements_with_a_size_are_counted_as_skipped() {
+    let mut terrain = element(106, 0x1000, 5, shown(D3, 0), &[0; 8], &[]);
+    set_range(&mut terrain, [0; 3], [1000, 1000, 0]);
+    let line = element(3, 0x1000, 5, shown(D3, 0), &doubles(&[0.0, 0.0, 0.0, 1000.0, 0.0, 0.0]), &[]);
+    let design = design(1e6, vec![terrain, line]);
+    assert_eq!(info(&scene(&design), "DGN skipped elements"), "Extended element: 1");
+}
+
 #[test]
 fn a_mirrored_solid_still_faces_outwards() {
     let mirror = [-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];

@@ -445,7 +445,7 @@ pub fn read(data: &[u8]) -> Result<Design> {
     // Shared cell definitions have no header of their own: that of the default model (§B.27).
     let extent_of = |header: &Option<ModelHeader>| header.as_ref().map_or(0.0, |h| h.solids_extent);
     let solids_extent = extent_of(&streams.models.first().and_then(|m| model_header(m.header.as_deref())));
-    let mut reader = Reader { exact, folded, skipped, solids_extent, body_triangles: 0 };
+    let mut reader = Reader { exact, folded, skipped, solids_extent, body_triangles: 0, linked_bodies: BTreeMap::new() };
     let shared_cells = found.iter().map(|(name, first, stop)| {
         let mut children = Vec::new();
         let mut j = first + 1;
@@ -469,13 +469,14 @@ pub fn read(data: &[u8]) -> Result<Design> {
                 None => reader.skipped.add("Malformed reference attachment"),
             }
         }
+        reader.linked_bodies = (0..controls.len()).filter(|&k| brep::starts(&controls[k])).map(|k| (controls[k].id(), brep::data(&controls[k..]))).collect();
         let header = model_header(m.header.as_deref());
         reader.solids_extent = extent_of(&header);
         let mut elements = Vec::new();
         let mut i = 0;
         while i < graphics.len() {
             let next = span(&graphics, i, graphics.len(), 0);
-            if graphics[i].graphic() { elements.extend(reader.element(&graphics, i, graphics.len(), 0, true)); }
+            elements.extend(reader.element(&graphics, i, graphics.len(), 0, true));
             i = next;
         }
         // A 3D model has the bit in its header (§B.15) and 3D elements only.
@@ -512,6 +513,8 @@ struct Reader {
     solids_extent: f64,
     /// Triangles made of bodies so far.
     body_triangles: usize,
+    // none when a part of the body is missing
+    linked_bodies: BTreeMap<u64, Option<Vec<u8>>>,
 }
 
 impl Reader {
@@ -540,21 +543,9 @@ impl Reader {
         let mut j = i + 1;
         while j < stop {
             if brep::starts(&all[j]) {
-                let body = if self.body_triangles < MAX_BODY_TRIANGLES {
-                    brep::body(&all[i], &all[j..stop], self.solids_extent)
-                } else {
-                    Err("Smart solid beyond the limit of triangles (wireframe shown)")
-                };
-                match body {
-                    Ok(body) => {
-                        self.body_triangles += body.triangles.len();
-                        for _ in 0..body.missing { self.skipped.add("Smart solid face (wireframe shown)"); }
-                        bodies.push(body);
-                    }
-                    Err(why) => {
-                        self.skipped.add(why);
-                        unread += 1;
-                    }
+                match self.body(&all[i], brep::data(&all[j..stop]).as_deref()) {
+                    Some(body) => bodies.push(body),
+                    None => unread += 1,
                 }
             }
             j = span(all, j, stop, depth + 1);
@@ -562,11 +553,32 @@ impl Reader {
         (bodies, unread)
     }
 
+    fn body(&mut self, cell: &RawElement, data: Option<&[u8]>) -> Option<Body> {
+        let body = if self.body_triangles < MAX_BODY_TRIANGLES {
+            data.ok_or(brep::UNREAD).and_then(|data| brep::body(cell, data, self.solids_extent))
+        } else {
+            Err("Smart solid beyond the limit of triangles (wireframe shown)")
+        };
+        match body {
+            Ok(body) => {
+                self.body_triangles += body.triangles.len();
+                for _ in 0..body.missing { self.skipped.add("Smart solid face (wireframe shown)"); }
+                Some(body)
+            }
+            Err(why) => {
+                self.skipped.add(why);
+                None
+            }
+        }
+    }
+
     /// Reads element `i` (and its components, which end at most at `end`); unsupported and
     /// malformed ones are counted. `in_model`: an element of the model, not of a definition.
     fn element(&mut self, all: &[RawElement], i: usize, end: usize, depth: usize, in_model: bool) -> Option<Element> {
         let e = all[i];
         if depth > MAX_DEPTH { self.skipped.add("Too deeply nested element"); return None; }
+        // carriers of attributes have a range without a size, extended elements with their own display have one
+        if e.kind() == 106 && e.len() >= 0x68 && e.range().1 != [0; 3] { self.skipped.add("Extended element"); return None; }
         if !e.graphic() { return None; }
         // Invisible control elements of the model (§B.12), such as "Pattern Control Element"
         // texts at the origin, have the empty range; drawn, they would stretch the drawing.
@@ -586,9 +598,21 @@ impl Reader {
             // A smart solid or surface (§B.18, §B.22) is a cell whose last components are a
             // Parasolid body (type 38, not graphic): the others are its wireframe.
             2 => {
-                let (bodies, bodies_unread) = self.bodies(all, i, stop, depth);
+                let linked = brep::linked_body_id(&e).and_then(|id| self.linked_bodies.get(&id).cloned());
+                let is_linked = linked.is_some();
+                let (bodies, bodies_unread) = match linked {
+                    Some(data) => {
+                        let bodies: Vec<Body> = self.body(&e, data.as_deref()).into_iter().collect();
+                        let unread = 1 - bodies.len();
+                        (bodies, unread)
+                    }
+                    None => self.bodies(all, i, stop, depth),
+                };
                 let brep = !bodies.is_empty() || bodies_unread > 0;
-                Geometry::Cell(Cell { name: e.name(), origin: None, transform: None, brep, bodies, bodies_unread, children: children(self) })
+                // components of feature solids are the shapes before each modelling step
+                let steps_only = is_linked && bodies_unread == 0 && bodies.iter().all(|b| b.missing == 0);
+                let children = if steps_only { Vec::new() } else { children(self) };
+                Geometry::Cell(Cell { name: e.name(), origin: None, transform: None, brep, bodies, bodies_unread, children })
             }
             7 => Geometry::TextNode {
                 number: if e.len() >= 0x70 { e.u32(0x6C) } else { 0 }, origin: None, line_spacing: None, children: children(self),

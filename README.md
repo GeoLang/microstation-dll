@@ -53,6 +53,8 @@ yet (read the same way, untested), ✗ not specified yet: skipped and counted.
 | Cone / cylinder | n/a | ✓ (ISFF) | – | – | ✓ |
 | Mesh (105) | n/a | n/a | – | – | ✓ |
 | Smart solid / surface (Parasolid B-rep: its faces; the wireframe when a body cannot be read) | n/a | n/a | ✓ | ✓ | ✓ |
+| Feature solid (its finished body, linked from the control elements; the modelling steps when that body cannot be read) | n/a | n/a | – | – | ✓ |
+| Extended element with a display of its own (106; OpenRoads terrain is one) | n/a | n/a | – | – | ✗ |
 | Smart solid of the modeller ACIS (counted, not read) | n/a | n/a | – | ~ wireframe | – |
 | Dimension (33) | ✗ | ✗ | ~ 2D linear | ~ 2D linear | – |
 | Raster in the design (87/88: formats 1, 2, 9) | ~ (ISFF) | ~ (ISFF) | ~ | ~ | ✓ |

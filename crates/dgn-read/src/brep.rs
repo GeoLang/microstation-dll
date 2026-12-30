@@ -10,7 +10,7 @@
 use dgn_model::{Body, Point};
 use glam::{DMat3, DVec3};
 
-use crate::lef64;
+use crate::{le16, le64, lef64};
 use crate::v8::RawElement;
 
 /// The tag at +0x28 of the element a body starts in (§B.22); other type 38 elements hold data of
@@ -18,6 +18,7 @@ use crate::v8::RawElement;
 const BODY_TAG: &[u8] = b"rtSdpeRB";
 /// ID of the linkage of a smart solid's cell with its extra scale (§B.24).
 pub const SCALE_LINKAGE: u16 = 0x522E;
+const DEPENDENCY_LINKAGE: u16 = 0x56D0;
 /// The solids extent of a model that stores 0, in UOR (§B.27).
 const DEFAULT_EXTENT: f64 = 4_294_967_296.0;
 /// The size of the box Parasolid bodies live in, in body units: the solids extent of the model.
@@ -25,14 +26,14 @@ const SIZE_BOX: f64 = 1000.0;
 
 /// A body starts in this element (§B.22).
 pub fn starts(e: &RawElement) -> bool {
-    e.kind() == 38 && e.u32(0x24) == 0 && e.bytes.get(0x28..0x30) == Some(BODY_TAG)
+    matches!(e.kind(), 38 | 39) && e.u32(0x24) == 0 && e.bytes.get(0x28..0x30) == Some(BODY_TAG)
 }
 
 /// The Parasolid data that starts in the first of `elements` (§B.23): the length of all at
 /// +0x34; a part of the length at +0x38 from +0x3C; then the number of further elements at +0x20,
 /// each a part of the length at +0x20 from +0x28, numbered from 1 at +0x24. `None` when a part is
 /// missing or the lengths do not add up.
-fn data(elements: &[RawElement]) -> Option<Vec<u8>> {
+pub fn data(elements: &[RawElement]) -> Option<Vec<u8>> {
     let first = elements.first()?;
     let more = elements.get(1..(first.u32(0x20) as usize).checked_add(1)?)?;
     let part = |e: &RawElement, at: usize, length: usize| -> Option<Vec<u8>> { Some(e.bytes.get(at..at.checked_add(length)?)?.to_vec()) };
@@ -44,11 +45,18 @@ fn data(elements: &[RawElement]) -> Option<Vec<u8>> {
     (out.len() == first.u32(0x34) as usize).then_some(out)
 }
 
+pub fn linked_body_id(cell: &RawElement) -> Option<u64> {
+    // feature solids link their finished body as dependency type 3 of application 10000
+    cell.linkages().into_iter()
+        .find(|(id, l)| *id == DEPENDENCY_LINKAGE && l.len() >= 20 && le16(l, 4) == 10_000 && le16(l, 6) == 3 && le16(l, 10) == 1)
+        .map(|(_, l)| le64(l, 12))
+}
+
 /// The first bytes of a body of the modeller ACIS (§B.34).
 const ACIS: &[u8] = b"ACIS BinaryFile";
 
 /// Why a body is not read, as counted in the design.
-const UNREAD: &str = "Smart solid (wireframe shown)";
+pub const UNREAD: &str = "Smart solid (wireframe shown)";
 const UNREAD_ACIS: &str = "Smart solid of ACIS (wireframe shown)";
 
 /// Where the body of `cell` lies (§B.27): `design point = origin + matrix · body point`. The cell
@@ -75,12 +83,10 @@ fn in_range(cell: &RawElement, points: &[Point]) -> bool {
     }))
 }
 
-/// The body of `cell` that starts in the first of `elements` (the components of the cell from
-/// there on), or what to count when it cannot be read or placed.
-pub fn body(cell: &RawElement, elements: &[RawElement], extent: f64) -> Result<Body, &'static str> {
-    let data = data(elements).ok_or(UNREAD)?;
+/// The body of `cell` in `data`, or what to count when it cannot be read or placed.
+pub fn body(cell: &RawElement, data: &[u8], extent: f64) -> Result<Body, &'static str> {
     if data.starts_with(ACIS) { return Err(UNREAD_ACIS); }
-    parasolid(cell, &data, extent).ok_or(UNREAD)
+    parasolid(cell, data, extent).ok_or(UNREAD)
 }
 
 fn parasolid(cell: &RawElement, data: &[u8], extent: f64) -> Option<Body> {
